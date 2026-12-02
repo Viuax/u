@@ -449,9 +449,10 @@ a { color: inherit; }
     function windAt(y, t) {
       const base = toScreen(0, o.wind.base).y, top = toScreen(0, o.wind.top).y;
       const k = clamp((base - y) / Math.max(1, base - top), 0, 1);
-      const gust = 0.6 + 0.25 * Math.sin(t * 0.43) + 0.45 * Math.pow(Math.max(0, Math.sin(t * 0.21 + 1.3)), 6);
-      const A = o.wind.amp * fit.s * k * k;
-      return { dx: A * (Math.sin(t * 1.3 + y * 0.012) * gust + 0.25 * gust), dy: A * 0.07 * Math.sin(t * 1.3 + y * 0.012 + 1.6), k, gust };
+      const gust = 0.7 + 0.25 * Math.sin(t * 0.43) + 0.5 * Math.pow(Math.max(0, Math.sin(t * 0.21 + 1.3)), 6);
+      // never less than ~1.5% of the screen width at the top, so it reads on phones too
+      const A = Math.max(o.wind.amp * fit.s, W * 0.045) * (0.3 + 0.7 * k) * k;
+      return { dx: A * (Math.sin(t * 1.6 + y * 0.01) * gust + 0.2 * gust), dy: A * 0.08 * Math.sin(t * 1.6 + y * 0.01 + 1.6), k, gust };
     }
     function drawWind(t) {
       wctx.clearRect(0, 0, W, H);
@@ -4563,7 +4564,7 @@ a { color: inherit; }
     sprites,
     swap: (v) => (full = v),
     wind: {
-      top: S.C.y - S.b * 1.3, base: S.C.y + S.b * 0.6, amp: 46,
+      top: S.C.y - S.b * 1.3, base: S.C.y + S.b * 0.6, amp: 64,
       mask: (P) => bouquet.draw(P, bouquet.build(C.mulberry32(bouquet.seed))),
     },
     decorate: (P) => F.envelope(P, Object.assign({ color: NOTE.env }, anchor)),
