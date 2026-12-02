@@ -428,56 +428,91 @@ a { color: inherit; }
       cv.height = ch;
       const x = cv.getContext("2d", { willReadFrequently: true });
       x.setTransform(fit.s, 0, 0, fit.s, fit.ox, fit.oy);
+      x.imageSmoothingEnabled = false;
+      const col = (P) => (P.part === "flower" ? `rgb(${P.fid % 256},${Math.floor(P.fid / 256)},200)` : "#000");
       const P = {
-        ctx: x, mode: "mask", part: "other",
-        fill() { x.fillStyle = this.part === "flower" ? "#fff" : "#000"; x.fill(); },
-        stroke(c, t, lw) { x.lineWidth = lw; x.strokeStyle = this.part === "flower" ? "#fff" : "#000"; x.stroke(); },
+        ctx: x, mode: "mask", part: "other", fid: 0, nextId: 0,
+        fill() { x.fillStyle = col(this); x.fill(); },
+        stroke(c, t, lw) { x.lineWidth = lw; x.strokeStyle = col(this); x.stroke(); },
         detail() {},
       };
       draw(P);
-      const d = x.getImageData(0, 0, cw, ch).data, set = new Set();
+      // cell -> id of the flower or leaf covering it (fully covered pixels only)
+      const d = x.getImageData(0, 0, cw, ch).data, map = new Map();
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          const px = Math.min(cw - 1, Math.floor(gx + (c + 0.5) * cellW)), py = Math.min(ch - 1, Math.floor(gy + (r + 0.5) * cellH));
-          if (d[(py * cw + px) * 4] > 128) set.add(r * cols + c);
+          for (const [fx, fy] of [[0.5, 0.5], [0.25, 0.3], [0.75, 0.3], [0.25, 0.7], [0.75, 0.7]]) {
+            const px = Math.min(cw - 1, Math.floor(gx + (c + fx) * cellW)), py = Math.min(ch - 1, Math.floor(gy + (r + fy) * cellH));
+            const i = (py * cw + px) * 4;
+            if (d[i + 2] === 200) {
+              map.set(r * cols + c, d[i] + d[i + 1] * 256);
+              break;
+            }
+          }
         }
       }
-      return set;
+      return map;
     }
-    // how far a point sways: 0 at the base of the flowers, 1 at the top
-    function windAt(y, t) {
-      const base = toScreen(0, o.wind.base).y, top = toScreen(0, o.wind.top).y;
-      const k = clamp((base - y) / Math.max(1, base - top), 0, 1);
-      const gust = 0.7 + 0.25 * Math.sin(t * 0.43) + 0.5 * Math.pow(Math.max(0, Math.sin(t * 0.21 + 1.3)), 6);
-      // never less than ~1.5% of the screen width at the top, so it reads on phones too
-      const A = Math.max(o.wind.amp * fit.s, W * 0.085) * (0.3 + 0.7 * k) * k;
-      const ph = t * 2.4 + y * 0.008; // one full sway every ~2.6 s
-      return { dx: A * (Math.sin(ph) * gust + 0.15 * gust), dy: A * 0.1 * Math.sin(ph + 1.6), k, gust };
+    // A soft breeze: the overall strength drifts, with an occasional gentle gust.
+    const gustAt = (t) => 0.8 + 0.2 * Math.sin(t * 0.5) + 0.35 * Math.pow(Math.max(0, Math.sin(t * 0.23 + 1.3)), 6);
+    let groups = new Map();
+    function buildGroups() {
+      groups = new Map();
+      for (const c of windCells) {
+        let g = groups.get(c.fid);
+        if (!g) groups.set(c.fid, (g = { n: 0, sx: 0, sy: 0, top: 1e9, bot: -1e9 }));
+        g.n++;
+        g.sx += c.x + cellW / 2;
+        g.sy += c.y + cellH / 2;
+        g.top = Math.min(g.top, c.y);
+        g.bot = Math.max(g.bot, c.y + cellH);
+      }
+      for (const [id, g] of groups) {
+        const h = (Math.sin(id * 12.9898) * 43758.5453) % 1, h2 = (Math.sin(id * 78.233) * 12345.678) % 1;
+        g.cx = g.sx / g.n;
+        g.cy = g.sy / g.n;
+        const half = Math.max(cellH, (g.bot - g.top) / 2);
+        // each head nods around a point on its stem, below it
+        g.px = g.cx;
+        g.py = g.cy + half * 1.8;
+        g.ph = Math.abs(h) * 6.283;
+        g.w = 1.3 + Math.abs(h2) * 0.9;
+        g.amp = 0.045 + Math.abs(h2) * 0.035; // radians: a few degrees
+        g.cos = 1;
+        g.sin = 0;
+      }
     }
     function drawWind(t) {
+      const gust = gustAt(t);
+      for (const g of groups.values()) {
+        const a = g.amp * (Math.sin(t * g.w + g.ph) * gust + 0.35 * (gust - 0.8) * 2);
+        g.cos = Math.cos(a);
+        g.sin = Math.sin(a);
+      }
       wctx.clearRect(0, 0, W, H);
       for (const c of windCells) {
-        const w = windAt(c.y, t);
-        const flutter = (0.4 + w.k) * 0.45 * Math.sin(t * 7.5 + c.ph * 3);
-        if (w.k > 0.15 && Math.random() < 0.003 * w.gust) c.fl = t; // a petal flips in the wind
-        const ch = c.fl && t - c.fl < 0.22 ? RAMP[clamp(c.idx + ((c.gi % 7) - 3), 0, RAMP.length - 1)] : c.ch;
+        const g = groups.get(c.fid);
+        const rx = c.x + cellW / 2 - g.px, ry = c.y + cellH / 2 - g.py;
+        const x = g.px + rx * g.cos - ry * g.sin - cellW / 2, y = g.py + rx * g.sin + ry * g.cos - cellH / 2;
+        if (Math.random() < 0.0015 * gust) c.fl = t; // a petal catches the breeze
+        const ch = c.fl && t - c.fl < 0.2 ? RAMP[clamp(c.idx + ((c.gi % 5) - 2), 0, RAMP.length - 1)] : c.ch;
         wctx.fillStyle = c.col;
-        wctx.fillText(ch, c.x + w.dx, c.y + w.dy + flutter);
+        wctx.fillText(ch, x, y);
       }
     }
     // loose petals blown off the flowers
-    const PETAL_CH = "@%&*o8";
+    const PETAL_CH = "o*'`.";
     function drawPetals(t, dt) {
       if (!windCells.length) return;
-      const g = windAt(0, t).gust;
-      if (petals.length < 60 && t - lastPetal > 0.08 / g) {
+      const g = gustAt(t);
+      if (petals.length < 10 && t - lastPetal > 0.9 / g) {
         lastPetal = t;
         const src = windCells[Math.floor(Math.random() * windCells.length)];
         if (src.rgb[0] > src.rgb[1] * 1.4 || src.rgb[1] > 200) {
-          petals.push({ x: src.x, y: src.y, vx: (35 + Math.random() * 55) * (W / 1200 + 0.4), vy: -8 + Math.random() * 22, born: t, life: 3.5 + Math.random() * 3.5, ph: Math.random() * 6.28, col: src.hi, s: 1.2 + Math.random() * 0.7, ch: PETAL_CH[Math.floor(Math.random() * PETAL_CH.length)] });
+          petals.push({ x: src.x, y: src.y, vx: (18 + Math.random() * 26) * (W / 1200 + 0.5), vy: 6 + Math.random() * 14, born: t, life: 4 + Math.random() * 3, ph: Math.random() * 6.28, col: src.col, s: 1, ch: PETAL_CH[Math.floor(Math.random() * PETAL_CH.length)] });
         }
       }
-      ctx.shadowBlur = cellH * 1.6;
+      ctx.shadowBlur = cellH * 0.8;
       const font = ctx.font;
       for (let i = petals.length - 1; i >= 0; i--) {
         const p = petals[i], age = t - p.born;
@@ -488,7 +523,7 @@ a { color: inherit; }
         ctx.shadowColor = ctx.fillStyle = p.col;
         // petals tumble: the glyph thins as it turns edge-on
         ctx.font = `bold ${Math.round(cellH * p.s)}px ${FONT}`;
-        ctx.fillText(Math.sin(age * 5 + p.ph) > -0.3 ? p.ch : "~", p.x, p.y);
+        ctx.fillText(Math.sin(age * 4 + p.ph) > -0.4 ? p.ch : "'", p.x + Math.sin(age * 2 + p.ph) * cellW, p.y);
       }
       ctx.font = font;
       ctx.globalAlpha = 1;
@@ -521,9 +556,11 @@ a { color: inherit; }
       for (const c of cells) {
         if (windSet && windSet.has(c.gi)) {
           c.dist = true; // swaying cells live on their own layer and skip the twinkle
+          c.fid = windSet.get(c.gi);
           windCells.push(c);
         } else drawLayer(c);
       }
+      buildGroups();
       computeFocus();
     }
     function unswap() {
@@ -540,7 +577,7 @@ a { color: inherit; }
       o.sprites.forEach((sp, i) => {
         const frames = spriteFrames[i];
         const f = frames[spriteFrom ? clamp(sp.pick(t, frames.length, t - spriteFrom) | 0, 0, frames.length - 1) : 0];
-        const off = sp.wind && o.wind ? windAt(f.length ? f[0].y : 0, t) : { dx: 0, dy: 0 };
+        const off = { dx: 0, dy: 0 };
         if (!sp.wind) for (const c of f) {
           ctx.fillStyle = "#000";
           ctx.fillRect(c.x - 0.5, c.y, cellW + 1, cellH);
@@ -857,9 +894,6 @@ a { color: inherit; }
       },
       get done() {
         return done;
-      },
-      get debug() {
-        return { windCells: windCells.length, windSet: windSet ? windSet.size : -1, swapped, cells: cells.length, sample: windCells.length ? windAt(windCells[0].y, (performance.now() - t0) / 1000) : null };
       },
       get scale() {
         return fit.s;
@@ -4468,10 +4502,12 @@ a { color: inherit; }
 
   // Tag flower drawing so the engine can find the flowers (they sway in the wind).
   const asFlower = (fn) => function (P) {
-    const prev = P.part;
+    const prev = P.part, prevId = P.fid;
     P.part = "flower";
+    P.fid = P.nextId = (P.nextId || 0) + 1; // each flower and leaf moves on its own
     const r = fn.apply(this, arguments);
     P.part = prev;
+    P.fid = prevId;
     return r;
   };
   for (const k of Object.keys(F.KINDS)) F.KINDS[k].draw = asFlower(F.KINDS[k].draw);
@@ -4557,7 +4593,7 @@ a { color: inherit; }
     bouquet,
     scatter: true,
     swirl: Math.PI * 2,
-    scatterOrder: 0.72,
+    scatterOrder: 0.08, // wrap, flowers and gifts all form together
     speed: 1.15,
     startDelay: 1.2,
     padding: 10,
