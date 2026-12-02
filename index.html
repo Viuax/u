@@ -237,8 +237,7 @@ a { color: inherit; }
     const JITTER = 0.4 * o.speed;
     const TW_LIFE = 0.8;
 
-    const reduceMotion =
-      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = false; // this page is a gift: always play the animation
 
     let W = 0, H = 0, dpr = 1, cellW = 6, cellH = 10, cols = 0, rows = 0, gx = 0, gy = 0;
     let cells = [], stars = [], active = [], twinkles = [], grid = [], disturbed = [];
@@ -451,8 +450,9 @@ a { color: inherit; }
       const k = clamp((base - y) / Math.max(1, base - top), 0, 1);
       const gust = 0.7 + 0.25 * Math.sin(t * 0.43) + 0.5 * Math.pow(Math.max(0, Math.sin(t * 0.21 + 1.3)), 6);
       // never less than ~1.5% of the screen width at the top, so it reads on phones too
-      const A = Math.max(o.wind.amp * fit.s, W * 0.045) * (0.3 + 0.7 * k) * k;
-      return { dx: A * (Math.sin(t * 1.6 + y * 0.01) * gust + 0.2 * gust), dy: A * 0.08 * Math.sin(t * 1.6 + y * 0.01 + 1.6), k, gust };
+      const A = Math.max(o.wind.amp * fit.s, W * 0.085) * (0.3 + 0.7 * k) * k;
+      const ph = t * 2.4 + y * 0.008; // one full sway every ~2.6 s
+      return { dx: A * (Math.sin(ph) * gust + 0.15 * gust), dy: A * 0.1 * Math.sin(ph + 1.6), k, gust };
     }
     function drawWind(t) {
       wctx.clearRect(0, 0, W, H);
@@ -857,6 +857,9 @@ a { color: inherit; }
       },
       get done() {
         return done;
+      },
+      get debug() {
+        return { windCells: windCells.length, windSet: windSet ? windSet.size : -1, swapped, cells: cells.length, sample: windCells.length ? windAt(windCells[0].y, (performance.now() - t0) / 1000) : null };
       },
       get scale() {
         return fit.s;
