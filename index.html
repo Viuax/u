@@ -7,7 +7,7 @@
   <meta name="description" content="someone made you something. tap to open.">
   <meta property="og:title" content="for U">
   <meta property="og:description" content="someone made you something. tap to open.">
-  <meta property="og:image" content="https://viuax.github.io/u/sealed.png">
+  <meta property="og:image" content="https://viuax.github.io/u/envelope.png">
   <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
@@ -343,7 +343,8 @@ a { color: inherit; }
             }
             continue;
           }
-          const k = clamp((lum + (noise - 0.5) * 26 - 12) / 230, 0, 1);
+          const cn = ((r * 131 + c * 71) % 97) / 97;
+          const k = clamp((lum + (cn - 0.5) * 26 - 12) / 230, 0, 1);
           const idx = Math.round(Math.pow(k, 0.85) * last);
           const mx = Math.max(sr, sg, sb);
           const gain = Math.min(255 / mx, 1.12);
@@ -371,7 +372,7 @@ a { color: inherit; }
     }
 
     // Animated parts: each frame is drawn and sampled into characters once.
-    function sampleFrame(fn, box) {
+    function sampleFrame(fn, box, minLum) {
       const cw = Math.ceil(W), ch = Math.ceil(H);
       const cv = document.createElement("canvas");
       cv.width = cw;
@@ -401,27 +402,54 @@ a { color: inherit; }
           if (!n) continue;
           sr /= n; sg /= n; sb /= n;
           const lum = 0.299 * sr + 0.587 * sg + 0.114 * sb;
-          if (lum < 45) continue; // faint edges stay see-through so nothing dark is stamped on top
+          if (lum < (minLum == null ? 45 : minLum)) continue; // faint sprite edges stay see-through
           const noise = ((r * 131 + c * 71) % 97) / 97;
           const k = clamp((lum + (noise - 0.5) * 26 - 12) / 230, 0, 1);
           const idx = Math.round(Math.pow(k, 0.85) * last);
           const mx = Math.max(sr, sg, sb), gain = Math.min(255 / mx, 1.12);
-          out.push({ x: gx + c * cellW, y: gy + r * cellH, ch: RAMP[idx], col: `rgb(${Math.round(Math.min(255, sr * gain))},${Math.round(Math.min(255, sg * gain))},${Math.round(Math.min(255, sb * gain))})` });
+          const rgb = [sr * gain, sg * gain, sb * gain].map((v) => Math.round(Math.min(255, v)));
+          out.push({
+            x: gx + c * cellW, y: gy + r * cellH, ch: RAMP[idx], idx, rgb, col: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`,
+            hi: `rgb(${rgb.map((v) => Math.min(255, v + 70)).join(",")})`, gi: r * cols + c, tw: 0, dist: false, ox: 0, oy: 0,
+          });
         }
       }
       return out;
     }
+    let cellsBefore = null, cellsAfter = null, swapped = false;
     function buildSprites() {
+      cellsBefore = cells;
+      cellsAfter = null;
+      swapped = false;
+      if (!o.swap) return;
+      // the moving parts form with everything else; once done, the picture
+      // swaps to a version without them and they come alive as sprites
+      o.swap(false);
+      const scene = bouquet.build(mulberry32(bouquet.seed || 1));
+      cellsAfter = sampleFrame((P) => {
+        bouquet.draw(P, scene);
+        if (o.decorate) o.decorate(P);
+      }, { x: -1e4, y: -1e4, w: 2e4, h: 2e4 }, 12);
+      o.swap(true);
       spriteFrames = (o.sprites || []).map((sp) => sp.frames.map((fn) => sampleFrame(fn, sp.box)));
     }
+    function doSwap() {
+      if (!cellsAfter || swapped) return;
+      swapped = true;
+      cells = cellsAfter.map((c) => Object.assign({}, c, { tw: 0, dist: false }));
+      twinkles = [];
+      lctx.clearRect(0, 0, W, H);
+      for (const c of cells) drawLayer(c);
+      computeFocus();
+    }
+    function unswap() {
+      if (cellsBefore) cells = cellsBefore;
+      swapped = false;
+      spriteFrom = 0;
+    }
     function drawSprites(t) {
-      if (!spriteFrames.length) return;
-      // they fade in over the last part of the formation, then animate once it's done
-      const from = o.startDelay + TOTAL * 0.75;
-      const fade = clamp((t - from) / 1.6, 0, 1);
-      if (!fade) return;
-      if (done && !spriteFrom) spriteFrom = t;
-      ctx.globalAlpha = fade;
+      if (!spriteFrames.length || !swapped) return;
+      if (!spriteFrom) spriteFrom = t;
       o.sprites.forEach((sp, i) => {
         const frames = spriteFrames[i];
         const f = frames[spriteFrom ? clamp(sp.pick(t, frames.length, t - spriteFrom) | 0, 0, frames.length - 1) : 0];
@@ -554,6 +582,7 @@ a { color: inherit; }
       ctx.globalAlpha = 1;
 
       if (!done && ptr >= cells.length && active.length === 0) done = true;
+      if (done && o.swap && !swapped) doSwap();
       if (done && !notified) {
         notified = true;
         if (o.onDone) o.onDone();
@@ -723,10 +752,11 @@ a { color: inherit; }
       replay() {
         done = false;
         notified = false;
-        spriteFrom = 0;
+        unswap();
         start(0);
       },
       showFinal() {
+        unswap();
         start(endT + 0.01);
       },
       rebuild() {
@@ -1448,7 +1478,7 @@ a { color: inherit; }
   }
 
   // ---------- envelope tucked into the bouquet ----------
-  const ENVELOPE_RGB = { cream: [236, 224, 196], pink: [240, 170, 190], sage: [170, 190, 150] };
+  const ENVELOPE_RGB = { cream: [236, 224, 196], pink: [240, 170, 190], sage: [170, 190, 150], white: [252, 252, 248] };
   // o: {x, y (centre), w, color: "cream"|"pink"|"sage", t = 0.95}
   function envelope(P, o) {
     const ctx = P.ctx;
@@ -4293,7 +4323,7 @@ a { color: inherit; }
 (function () {
   "use strict";
   const F = Flora, C = Compose;
-  const NOTE = { to: "U", m: "If beauty were a garden, I think I'd spend forever wandering through yours.", from: "", env: "pink" };
+  const NOTE = { to: "U", m: "If beauty were a garden, I think I'd spend forever wandering through yours.", from: "", env: "white" };
   const SPEC = {
     f: { rose: 24, "babys-breath": 3 },
     w: "black", r: "gold", s: "loose",
@@ -4326,18 +4356,20 @@ a { color: inherit; }
       return S;
     };
     bouquet.width = 1120;
-    bouquet.envelopeAnchor = { x: 250, y: 900, w: 110 };
+    bouquet.envelopeAnchor = { x: 215, y: 770, w: 120 }; // on the hat box, clear of the candle, arm and balloon
   }
   const S = bouquet.build(C.mulberry32(bouquet.seed)); // same scene the engine will draw
   const plan = S.gifts.plan;
   const shift = (fn) => (P) => { P.ctx.save(); P.ctx.translate(bouquet.left, 0); fn(P); P.ctx.restore(); };
 
-  // The base scene leaves out the parts that move; they're drawn as animated sprites.
+  // While forming, everything is drawn. Once finished, the picture swaps to a
+  // version without the moving parts, which then come alive as sprites.
+  let full = true;
   const orig = { plush: F.plush, candle: F.candle, balloon: F.balloon, butterfly: F.butterfly };
-  F.plush = (P, o) => orig.plush(P, Object.assign({}, o, { skipArm: -1 }));
-  F.candle = (P, o) => orig.candle(P, Object.assign({}, o, { noFlame: true }));
-  F.balloon = () => {};
-  F.butterfly = () => {};
+  F.plush = (P, o) => orig.plush(P, full ? o : Object.assign({}, o, { skipArm: -1 }));
+  F.candle = (P, o) => orig.candle(P, full ? o : Object.assign({}, o, { noFlame: true }));
+  F.balloon = (P, o) => full && orig.balloon(P, o);
+  F.butterfly = (P, o) => full && orig.butterfly(P, o);
 
   const hash = (i) => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
   const sprites = [];
@@ -4426,6 +4458,7 @@ a { color: inherit; }
     reserveBottom: () => (portrait() ? 90 : 60),
     glow: 1.4,
     sprites,
+    swap: (v) => (full = v),
     decorate: (P) => F.envelope(P, Object.assign({ color: NOTE.env }, anchor)),
     onDone,
   }));
