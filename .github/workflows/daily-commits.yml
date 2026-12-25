@@ -1,0 +1,36 @@
+name: Daily commits
+
+on:
+  schedule:
+    - cron: "17 4 * * *" # 12:17 in Ulaanbaatar
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/daily-commits.yml]
+
+permissions:
+  contents: write
+
+concurrency: daily-commits
+
+jobs:
+  commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TZ: Asia/Ulaanbaatar
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Make 10 one-letter commits
+        run: |
+          git config user.name "Viuax"
+          git config user.email "189568180+Viuax@users.noreply.github.com"
+          for i in $(seq 1 10); do
+            printf 'x' >> activity.txt
+            git add activity.txt
+            git commit -qm "daily $(date +%F) $i/10"
+          done
+          git pull --rebase origin main
+          git push origin HEAD:main
